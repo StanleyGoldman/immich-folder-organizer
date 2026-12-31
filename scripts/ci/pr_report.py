@@ -1,9 +1,9 @@
 """Post the CI report comment on a pull request.
 
 Reads the files `make` leaves in reports/ (see the Makefile), renders one
-Markdown comment, deletes this token's earlier report comments on the PR, and
-posts the new one. Runs as the `report` step of .woodpecker/ci.yml; see
-docs/ci.md. Standard library only, so it runs without `uv sync`.
+Markdown comment, deletes its earlier report comments on the PR, and posts the
+new one. Runs as the `report` job of .github/workflows/ci.yml; see docs/ci.md.
+Standard library only, so it runs without `uv sync`.
 """
 
 import json
@@ -20,6 +20,8 @@ from pathlib import Path
 MARKER = "<!-- immich-folder-organizer-ci -->"
 LOG_LINES = 40
 API = "https://api.github.com"
+# Who a comment posted with a workflow's own token comes from
+BOT_LOGIN = "github-actions[bot]"
 
 
 @dataclass
@@ -296,8 +298,8 @@ def render(reports: Reports, git_stats: dict[str, int], env: dict[str, str]) -> 
                 "</details>",
             ]
 
-    sha = env.get("CI_COMMIT_SHA", "")[:7]
-    out += ["", "---", f"[pipeline]({env.get('CI_PIPELINE_URL', '')}) · `{sha}`", ""]
+    sha = env.get("PR_HEAD_SHA", "")[:7]
+    out += ["", "---", f"[run]({env.get('RUN_URL', '')}) · `{sha}`", ""]
     return "\n".join(out)
 
 
@@ -356,8 +358,7 @@ def _request(
 
 
 def replace_comment(repo: str, pr: str, body: str, token: str) -> None:
-    """Delete this token's earlier report comments on the PR, then post body."""
-    login = _request("GET", "/user", token)["login"]
+    """Delete the earlier report comments on the PR, then post body."""
     # Collect every page before deleting, since deleting shifts later pages
     ours, page = [], 1
     while comments := _request(
@@ -366,7 +367,7 @@ def replace_comment(repo: str, pr: str, body: str, token: str) -> None:
         ours += [
             c["id"]
             for c in comments
-            if MARKER in c["body"] and c["user"]["login"] == login
+            if MARKER in c["body"] and c["user"]["login"] == BOT_LOGIN
         ]
         page += 1
     for comment_id in ours:
@@ -384,13 +385,13 @@ def main() -> None:
     env = dict(os.environ)
     body = render(
         load(Path("reports")),
-        git_stats(f"origin/{env['CI_COMMIT_TARGET_BRANCH']}"),
+        git_stats(f"origin/{env['PR_BASE']}"),
         env,
     )
     print(body)
-    # A secret stored from a file keeps its trailing newline
-    token = env["GITHUB_TOKEN"].strip()
-    replace_comment(env["CI_REPO"], env["CI_COMMIT_PULL_REQUEST"], body, token)
+    replace_comment(
+        env["GITHUB_REPOSITORY"], env["PR_NUMBER"], body, env["GITHUB_TOKEN"]
+    )
 
 
 if __name__ == "__main__":

@@ -1,0 +1,97 @@
+# Checks for pull requests and pushes to main. See docs/ci.md.
+#
+# The `Main` ruleset requires the check named after the `checks` job. Renamed,
+# every pull request waits for a check that never arrives. No path filter, for
+# the same reason.
+#
+# Every step runs a Makefile target, so a green `make ci` locally predicts a
+# green run. Keep logic in the Makefile.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  # A new push to a pull request replaces its running checks; runs on main all finish
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  # Runs the project's and its packages' code, so never give it a secret or a
+  # token that can write
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      # Fail on a stale uv.lock instead of rewriting it
+      UV_LOCKED: "1"
+    steps:
+      # The full history, for merge-base diffs against the target branch
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.5"
+
+      - name: Lint, format, types and tests
+        run: make ci
+
+      # Also after a failed check, so the report has every result
+      - name: Coverage against the target branch
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE: origin/${{ github.base_ref }}
+        run: make -k coverage-diff coverage-base BASE="$BASE"
+
+      - name: Production image
+        if: ${{ !cancelled() }}
+        run: make image
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        with:
+          name: reports
+          path: reports/
+          retention-days: 7
+
+  # Posts the comment from a fresh checkout, where no package code has run. A
+  # pull request from a fork gets a read-only token, so it has no comment.
+  report:
+    needs: checks
+    if: >-
+      ${{ !cancelled() && github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The branch itself, not its merge with the target, so the PR's
+          # commits are counted right
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: reports
+          path: reports
+
+      - run: python3 scripts/ci/pr_report.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BASE: ${{ github.base_ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

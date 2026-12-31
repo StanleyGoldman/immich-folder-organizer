@@ -1,5 +1,5 @@
 # Single entry point for checks, used locally and by every CI step
-# (.woodpecker/ci.yml), so a green `make ci` predicts a green pipeline.
+# (.github/workflows/ci.yml), so a green `make ci` predicts a green pipeline.
 # See docs/ci.md.
 
 SHELL := bash
@@ -8,7 +8,7 @@ SHELL := bash
 # Branch that coverage-diff and coverage-base compare against; CI passes
 # BASE=origin/<target branch>
 BASE ?= origin/main
-# Tag suffix for the image check; CI passes TAG=<pipeline number>
+# Tag suffix for the image check
 TAG ?= local
 # Worktree for the merge-base run; must be outside the checkout
 BASE_DIR ?= /tmp/immich-folder-organizer-base

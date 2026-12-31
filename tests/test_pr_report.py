@@ -14,8 +14,8 @@ pr_report = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(pr_report)
 
 ENV = {
-    "CI_PIPELINE_URL": "https://ci.example/repos/7/pipeline/42",
-    "CI_COMMIT_SHA": "0123456789abcdef",
+    "RUN_URL": "https://ci.example/runs/42",
+    "PR_HEAD_SHA": "0123456789abcdef",
 }
 GIT = {"files": 3, "insertions": 40, "deletions": 5, "commits": 2}
 
@@ -108,7 +108,7 @@ def test_all_green(reports):
     )
     assert "3 files changed, +40 / −5, 2 commits" in body
     assert "<details>" not in body
-    assert "[pipeline](https://ci.example/repos/7/pipeline/42)" in body
+    assert "[run](https://ci.example/runs/42)" in body
     assert "`0123456`" in body
 
 
@@ -200,3 +200,33 @@ def test_thresholds(percent, color):
 def test_line_ranges():
     assert pr_report.line_ranges([1, 2, 3, 5, 7, 8]) == "1-3, 5, 7-8"
     assert pr_report.line_ranges([]) == ""
+
+
+def test_replaces_only_its_own_comments(monkeypatch):
+    def comment(id: int, body: str, login: str) -> dict:
+        return {"id": id, "body": body, "user": {"login": login}}
+
+    marked = pr_report.MARKER + "\nold report"
+    pages = [
+        [
+            comment(1, marked, "github-actions[bot]"),
+            comment(2, marked, "someone"),
+            comment(3, "hello", "github-actions[bot]"),
+        ],
+        [],
+    ]
+    calls = []
+
+    def request(method, path, token, body=None, ok_404=False):
+        calls.append((method, path.split("?")[0]))
+        if method == "GET":
+            return pages.pop(0)
+        return {"html_url": "https://example/comment"} if method == "POST" else None
+
+    monkeypatch.setattr(pr_report, "_request", request)
+    pr_report.replace_comment("o/r", "5", "new report", "token")
+
+    assert [c for c in calls if c[0] != "GET"] == [
+        ("DELETE", "/repos/o/r/issues/comments/1"),
+        ("POST", "/repos/o/r/issues/5/comments"),
+    ]
